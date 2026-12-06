@@ -1,0 +1,49 @@
+databases:
+  - name: pathpilot-ai-db
+    databaseName: pathpilot
+    user: pathpilot_user
+    plan: free
+
+services:
+  # 1. FastAPI Backend + Local AI/ML Engine
+  - type: web
+    name: pathpilot-ai-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pathpilot-ai-db
+          property: connectionString
+      # Set in Render Dashboard to your static site origin, e.g. https://pathpilot-ai-web.onrender.com
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MAX_RESUME_SIZE_MB
+        value: "5"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: LOG_LEVEL
+        value: INFO
+
+  # 2. React + Vite Static Frontend (Free Global CDN)
+  - type: web
+    name: pathpilot-ai-web
+    runtime: static
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      # Set in Render Dashboard to your backend URL + /api, e.g. https://pathpilot-ai-api.onrender.com/api
+      - key: VITE_API_BASE_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
