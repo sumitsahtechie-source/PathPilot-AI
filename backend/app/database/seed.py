@@ -1,6 +1,8 @@
 """Idempotent database initialization and seeding for PathPilot AI."""
 
 from datetime import datetime, timezone
+import logging
+import time
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -20,15 +22,21 @@ from app.models.models import (
 from app.ai_engine.analyzer import analyze_skill_gaps
 from app.ai_engine.roadmap_generator import generate_adaptive_roadmap_plan
 
+logger = logging.getLogger("pathpilot")
+
 
 def seed_database(db: Session) -> None:
     """Populate skills, learning resources, careers, requirements, and a clearly labeled sample student."""
+    start = time.perf_counter()
+    inserted_reference_data = False
+
     # 1. Upsert Skills and Learning Resources
     slug_to_skill = {s.slug: s for s in db.query(Skill).all()}
 
     for skill_item in SKILLS_DATA:
         skill = slug_to_skill.get(skill_item["slug"])
         if not skill:
+            inserted_reference_data = True
             skill = Skill(
                 slug=skill_item["slug"],
                 name=skill_item["name"],
@@ -42,8 +50,8 @@ def seed_database(db: Session) -> None:
             db.flush()
             slug_to_skill[skill.slug] = skill
 
-            for res in skill_item["resources"]:
-                db.add(
+            db.add_all(
+                [
                     LearningResource(
                         skill_id=skill.id,
                         title=res["title"],
@@ -54,15 +62,19 @@ def seed_database(db: Session) -> None:
                         is_free=res["is_free"],
                         description=res["description"],
                     )
-                )
+                    for res in skill_item["resources"]
+                ]
+            )
 
-    db.flush()
+    if inserted_reference_data:
+        db.flush()
 
     # 2. Upsert Careers and CareerSkillRequirements
     slug_to_career = {c.slug: c for c in db.query(Career).all()}
     for career_item in CAREERS_DATA:
         career = slug_to_career.get(career_item["slug"])
         if not career:
+            inserted_reference_data = True
             career = Career(
                 slug=career_item["slug"],
                 title=career_item["title"],
@@ -74,21 +86,23 @@ def seed_database(db: Session) -> None:
             db.flush()
             slug_to_career[career.slug] = career
 
-            for req in career_item["requirements"]:
-                skill = slug_to_skill[req["skill_slug"]]
-                db.add(
+            db.add_all(
+                [
                     CareerSkillRequirement(
                         career_id=career.id,
-                        skill_id=skill.id,
+                        skill_id=slug_to_skill[req["skill_slug"]].id,
                         importance=req["importance"],
                         weight=req["weight"],
                         target_level=req["target_level"],
                         phase=req["phase"],
                         why_required=req["why_required"],
                     )
-                )
+                    for req in career_item["requirements"]
+                ]
+            )
 
-    db.commit()
+    if inserted_reference_data:
+        db.commit()
 
     # 3. Seed one clearly labeled sample student if no students exist yet
     if db.query(Student).count() == 0:
@@ -115,16 +129,17 @@ def seed_database(db: Session) -> None:
                 "sql": 1,
                 "statistics-probability": 1,
             }
-            for slug, level in sample_levels.items():
-                sk = slug_to_skill.get(slug)
-                if sk:
-                    db.add(
-                        StudentSkill(
-                            student_id=sample_student.id,
-                            skill_id=sk.id,
-                            proficiency_level=level,
-                        )
+            db.add_all(
+                [
+                    StudentSkill(
+                        student_id=sample_student.id,
+                        skill_id=slug_to_skill[slug].id,
+                        proficiency_level=level,
                     )
+                    for slug, level in sample_levels.items()
+                    if slug in slug_to_skill
+                ]
+            )
 
             db.flush()
             db.refresh(sample_student)
@@ -162,9 +177,8 @@ def seed_database(db: Session) -> None:
             db.add(roadmap)
             db.flush()
 
-            created_tasks = []
-            for task_data in plan["tasks"]:
-                task = RoadmapTask(
+            created_tasks = [
+                RoadmapTask(
                     roadmap_id=roadmap.id,
                     skill_id=task_data["skill_id"],
                     week_number=task_data["week_number"],
@@ -178,14 +192,15 @@ def seed_database(db: Session) -> None:
                     priority=task_data["priority"],
                     order_index=task_data["order_index"],
                 )
-                db.add(task)
-                db.flush()
-                created_tasks.append(task)
+                for task_data in plan["tasks"]
+            ]
+            db.add_all(created_tasks)
+            db.flush()
 
             # Mark first 2 tasks completed for the sample demo student so Dashboard has real stored history
             now = datetime.now(timezone.utc)
-            for idx, task in enumerate(created_tasks):
-                db.add(
+            db.add_all(
+                [
                     Progress(
                         student_id=sample_student.id,
                         roadmap_id=roadmap.id,
@@ -193,18 +208,30 @@ def seed_database(db: Session) -> None:
                         completed=(idx < 2),
                         completed_at=now if idx < 2 else None,
                     )
-                )
+                    for idx, task in enumerate(created_tasks)
+                ]
+            )
 
-            for key in ["dsa_fundamentals", "prog_clean_code", "github_polished"]:
-                db.add(
+            db.add_all(
+                [
                     InternshipCheck(
                         student_id=sample_student.id,
                         item_key=key,
                         completed=True,
                     )
-                )
+                    for key in ["dsa_fundamentals", "prog_clean_code", "github_polished"]
+                ]
+            )
 
             try:
                 db.commit()
             except IntegrityError:
                 db.rollback()
+                logger.warning("Sample seed skipped due to concurrent IntegrityError rollback.")
+
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    logger.info(
+        "seed_database completed in %.1fms (inserted_reference_data=%s)",
+        elapsed_ms,
+        inserted_reference_data,
+    )

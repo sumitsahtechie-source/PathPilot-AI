@@ -1,11 +1,16 @@
 """Production 502 regression tests: eager-load efficiency, concurrency, DB errors, and session cleanup."""
 
 from concurrent.futures import ThreadPoolExecutor
-from sqlalchemy import event
+import logging
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import sessionmaker
 
-from app.database.session import get_db
+from app.database.seed import seed_database
+from app.database.session import Base, get_db
 from app.main import app
+from app.models.models import Roadmap, Student
 
 
 def test_core_endpoints_valid_and_missing_resources(client):
@@ -140,3 +145,117 @@ def test_get_db_session_cleanup_on_success_and_error(monkeypatch):
     except RuntimeError:
         pass
     assert len(closed) == 2
+
+
+def test_seed_database_batched_and_warm_restart_idempotent(tmp_path):
+    db_file = tmp_path / "seed_test.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
+    Base.metadata.create_all(bind=engine)
+
+    exec_batches = []
+    statements = []
+
+    def count_exec(_conn, clauseelement, _multiparams, _params, _execution_options):
+        exec_batches.append(str(clauseelement))
+
+    def count_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_execute", count_exec)
+    event.listen(engine, "before_cursor_execute", count_sql)
+    try:
+        db = TestingSessionLocal()
+        try:
+            seed_database(db)
+            initial_batch_count = len(exec_batches)
+            assert db.query(Student).count() == 1
+            assert db.query(Roadmap).count() == 1
+            # Batching tasks + progress + resources + requirements keeps ORM execute batches bounded
+            assert initial_batch_count <= 100, f"Unexpectedly high initial seed execute batches: {initial_batch_count}"
+
+            statements.clear()
+            exec_batches.clear()
+            seed_database(db)
+            warm_sql_count = len(statements)
+            assert db.query(Student).count() == 1
+            assert db.query(Roadmap).count() == 1
+            assert warm_sql_count <= 6, f"Warm restart should only check counts/existing slugs: {warm_sql_count}"
+            assert not any(
+                s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+                for s in statements
+            ), f"Warm restart issued unexpected write statements: {statements}"
+        finally:
+            db.close()
+    finally:
+        event.remove(engine, "before_execute", count_exec)
+        event.remove(engine, "before_cursor_execute", count_sql)
+        engine.dispose()
+
+
+def test_student_and_roadmap_emit_timing_logs_and_bounded_queries(tmp_path, caplog):
+    db_file = tmp_path / "timing_test.db"
+    engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
+    Base.metadata.create_all(bind=engine)
+
+    db = TestingSessionLocal()
+    seed_database(db)
+    db.close()
+
+    def override_get_db():
+        session = TestingSessionLocal()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    queries = []
+
+    def count_queries(_conn, _cursor, statement, _parameters, _context, _executemany):
+        queries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count_queries)
+    prev_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as test_client:
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger="pathpilot"):
+                queries.clear()
+                st_resp = test_client.get("/api/students/1")
+                assert st_resp.status_code == 200
+                st_query_count = len(queries)
+                assert st_query_count <= 5, f"GET /api/students/1 ran {st_query_count} queries"
+
+                queries.clear()
+                rm_resp = test_client.get("/api/roadmaps/1")
+                assert rm_resp.status_code == 200
+                rm_query_count = len(queries)
+                assert rm_query_count <= 5, f"GET /api/roadmaps/1 ran {rm_query_count} queries"
+
+                # Deterministic resource ordering check
+                rm_resp_2 = test_client.get("/api/roadmaps/1")
+                assert rm_resp_2.status_code == 200
+                assert rm_resp.json()["weekly_milestones"] == rm_resp_2.json()["weekly_milestones"]
+
+        log_text = "\n".join(rec.getMessage() for rec in caplog.records)
+        assert "get_student_or_404 student_id=1 db_ms=" in log_text
+        assert "serialize_student student_id=1" in log_text
+        assert "get_roadmap_detail roadmap_id=1" in log_text
+        assert "serialize_ms=" in log_text
+    finally:
+        event.remove(engine, "before_cursor_execute", count_queries)
+        if prev_override is not None:
+            app.dependency_overrides[get_db] = prev_override
+        else:
+            app.dependency_overrides.pop(get_db, None)
+        engine.dispose()

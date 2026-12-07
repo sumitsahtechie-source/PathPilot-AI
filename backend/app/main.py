@@ -38,18 +38,33 @@ def reset_rate_limiter() -> None:
 
 
 def init_db_and_seed() -> None:
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    start = time.perf_counter()
     try:
-        seed_database(db)
-    finally:
-        db.close()
+        Base.metadata.create_all(bind=engine)
+        schema_ms = (time.perf_counter() - start) * 1000.0
+
+        seed_start = time.perf_counter()
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        seed_ms = (time.perf_counter() - seed_start) * 1000.0
+        total_ms = (time.perf_counter() - start) * 1000.0
+        logger.info(
+            "Startup DB init complete: create_all_ms=%.1f seed_ms=%.1f total_ms=%.1f",
+            schema_ms,
+            seed_ms,
+            total_ms,
+        )
+    except Exception:
+        logger.exception("Startup database initialization or seeding failed.")
+        raise
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db_and_seed()
-    logger.info("PathPilot AI database initialized and seeded.")
     yield
 
 

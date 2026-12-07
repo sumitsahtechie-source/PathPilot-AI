@@ -3,6 +3,8 @@
 
 from collections import defaultdict
 from datetime import datetime, timezone
+import logging
+import time
 from typing import Dict, List
 
 from fastapi import HTTPException, status
@@ -23,11 +25,14 @@ from app.schemas.schemas import ProgressUpdateRequest, RoadmapGenerateRequest
 from app.services.career_service import get_career_by_id_or_slug
 from app.services.student_service import get_student_or_404, get_student_skill_map
 
+logger = logging.getLogger("pathpilot")
+
 
 def create_roadmap_for_student(
     db: Session,
     payload: RoadmapGenerateRequest
 ) -> Dict[str, object]:
+    gen_start = time.perf_counter()
 
     student = get_student_or_404(db, payload.student_id)
     career_slug = payload.target_career_slug or student.target_career.slug
@@ -133,6 +138,14 @@ def create_roadmap_for_student(
     )
 
     db.commit()
+    gen_ms = (time.perf_counter() - gen_start) * 1000.0
+    logger.info(
+        "create_roadmap_for_student student_id=%s roadmap_id=%s tasks=%d total_ms=%.1f",
+        student.id,
+        roadmap.id,
+        len(created_tasks),
+        gen_ms,
+    )
 
     return get_roadmap_detail(db, roadmap.id)
 
@@ -141,7 +154,7 @@ def get_roadmap_detail(
     db: Session,
     roadmap_id: int
 ) -> Dict[str, object]:
-
+    db_start = time.perf_counter()
     roadmap = (
         db.query(Roadmap)
         .options(
@@ -155,12 +168,16 @@ def get_roadmap_detail(
         .filter(Roadmap.id == roadmap_id)
         .first()
     )
+    db_ms = (time.perf_counter() - db_start) * 1000.0
 
     if not roadmap:
+        logger.info("get_roadmap_detail roadmap_id=%s db_ms=%.1f found=False", roadmap_id, db_ms)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Roadmap with id={roadmap_id} not found.",
         )
+
+    ser_start = time.perf_counter()
 
     progress_by_task = {
         p.task_id: p for p in roadmap.progress_records
@@ -185,7 +202,7 @@ def get_roadmap_detail(
         resources_out = []
 
         if task.skill:
-            for resource in task.skill.resources[:3]:
+            for resource in sorted(task.skill.resources, key=lambda r: r.id)[:3]:
                 resources_out.append(
                     {
                         "id": resource.id,
@@ -281,7 +298,7 @@ def get_roadmap_detail(
 
     summary = roadmap.summary_json or {}
 
-    return {
+    result = {
         "id": roadmap.id,
         "student_id": roadmap.student_id,
         "student_name": roadmap.student.name,
@@ -303,6 +320,15 @@ def get_roadmap_detail(
         "completion_percentage": completion_pct,
         "created_at": roadmap.created_at,
     }
+    ser_ms = (time.perf_counter() - ser_start) * 1000.0
+    logger.info(
+        "get_roadmap_detail roadmap_id=%s tasks=%d db_ms=%.1f serialize_ms=%.1f",
+        roadmap_id,
+        total_tasks,
+        db_ms,
+        ser_ms,
+    )
+    return result
 
 
 def update_task_progress(

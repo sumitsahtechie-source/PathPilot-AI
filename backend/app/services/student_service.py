@@ -1,5 +1,7 @@
 """Service layer for student profiles and skill mappings."""
 
+import logging
+import time
 from typing import Dict, List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
@@ -8,8 +10,11 @@ from app.datasets.career_data import PROFICIENCY_LABELS
 from app.models.models import Career, Roadmap, Skill, Student, StudentSkill
 from app.schemas.schemas import StudentCreateRequest
 
+logger = logging.getLogger("pathpilot")
+
 
 def get_student_or_404(db: Session, student_id: int) -> Student:
+    db_start = time.perf_counter()
     student = (
         db.query(Student)
         .options(
@@ -20,6 +25,8 @@ def get_student_or_404(db: Session, student_id: int) -> Student:
         .filter(Student.id == student_id)
         .first()
     )
+    db_ms = (time.perf_counter() - db_start) * 1000.0
+    logger.info("get_student_or_404 student_id=%s db_ms=%.1f found=%s", student_id, db_ms, bool(student))
     if not student:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -29,6 +36,7 @@ def get_student_or_404(db: Session, student_id: int) -> Student:
 
 
 def serialize_student(student: Student) -> Dict[str, object]:
+    ser_start = time.perf_counter()
     latest_roadmap_id: Optional[int] = None
     if student.roadmaps:
         latest_roadmap = max(student.roadmaps, key=lambda r: r.id)
@@ -46,7 +54,7 @@ def serialize_student(student: Student) -> Dict[str, object]:
         for ss in sorted(student.skills, key=lambda s: s.skill.name)
     ]
 
-    return {
+    result = {
         "id": student.id,
         "name": student.name,
         "degree": student.degree,
@@ -64,6 +72,14 @@ def serialize_student(student: Student) -> Dict[str, object]:
         "created_at": student.created_at,
         "updated_at": student.updated_at,
     }
+    ser_ms = (time.perf_counter() - ser_start) * 1000.0
+    logger.info(
+        "serialize_student student_id=%s skills=%d serialize_ms=%.1f",
+        student.id,
+        len(skills_out),
+        ser_ms,
+    )
+    return result
 
 
 def create_student_profile(db: Session, payload: StudentCreateRequest) -> Dict[str, object]:

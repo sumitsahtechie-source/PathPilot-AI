@@ -1,5 +1,7 @@
 """API routes for student assessment profiles."""
 
+import logging
+import time
 from typing import List
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
@@ -14,12 +16,14 @@ from app.services.student_service import (
     update_student_profile,
 )
 
+logger = logging.getLogger("pathpilot")
 router = APIRouter(prefix="/api/students", tags=["Students"])
 
 
 @router.get("", response_model=List[StudentOut])
 def list_students(db: Session = Depends(get_db)):
     """Return only public sample demo student profiles to prevent user profile enumeration."""
+    db_start = time.perf_counter()
     students = (
         db.query(Student)
         .options(
@@ -31,7 +35,12 @@ def list_students(db: Session = Depends(get_db)):
         .order_by(Student.id.desc())
         .all()
     )
-    return [serialize_student(s) for s in students]
+    db_ms = (time.perf_counter() - db_start) * 1000.0
+    ser_start = time.perf_counter()
+    payload = [serialize_student(s) for s in students]
+    ser_ms = (time.perf_counter() - ser_start) * 1000.0
+    logger.info("list_students count=%d db_ms=%.1f serialize_ms=%.1f", len(payload), db_ms, ser_ms)
+    return payload
 
 
 @router.post("", response_model=StudentOut, status_code=status.HTTP_201_CREATED)
