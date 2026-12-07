@@ -126,5 +126,14 @@ def test_rate_limiter_enforces_429_for_non_testclient_ip(client):
             statuses.append(resp.status_code)
         assert 429 in statuses
         assert resp.headers.get("retry-after") == "60"
+
+        # Ensure CORS headers are still preserved on 429 rate-limit responses
+        cors_429 = limited_client.post(
+            "/api/analyze-skills",
+            headers={"Origin": "http://localhost:5173"},
+            json={"target_career_slug": "data-analyst", "skills": []},
+        )
+        assert cors_429.status_code == 429
+        assert cors_429.headers.get("access-control-allow-origin") == "http://localhost:5173"
     finally:
         reset_rate_limiter()

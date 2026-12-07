@@ -63,13 +63,6 @@ app = FastAPI(
 )
 
 cors_origins = settings.cors_origins_list
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=("*" not in cors_origins),
-    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
-)
 
 
 @app.middleware("http")
@@ -106,12 +99,33 @@ async def security_headers_and_rate_limit(request: Request, call_next):
     return response
 
 
+# Register CORSMiddleware AFTER custom HTTP middleware so it wraps outermost (LIFO)
+# and attaches CORS headers even on 429 responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=("*" not in cors_origins),
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
 @app.exception_handler(Exception)
-async def unhandled_exception_handler(_request: Request, exc: Exception):
+async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled server exception: %s", exc)
+    headers = {}
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    if "*" in cors_origins:
+        headers["Access-Control-Allow-Origin"] = "*"
+    elif origin and origin in cors_origins:
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Vary"] = "Origin"
+        if "*" not in cors_origins:
+            headers["Access-Control-Allow-Credentials"] = "true"
     return JSONResponse(
         status_code=500,
         content={"detail": "An unexpected internal error occurred. Please try again."},
+        headers=headers,
     )
 
 

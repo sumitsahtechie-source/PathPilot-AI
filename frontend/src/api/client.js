@@ -6,10 +6,17 @@ async function request(path, options = {}) {
     ? { ...(options.headers || {}) }
     : { "Content-Type": "application/json", ...(options.headers || {}) };
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      `Unable to reach PathPilot AI API (${API_BASE}). If hosted on Render free tier, wait ~30–60s for the backend to wake up, or verify VITE_API_BASE_URL and CORS_ORIGINS match your frontend URL.`
+    );
+  }
 
   const contentType = response.headers.get("content-type") || "";
   const data = contentType.includes("application/json")

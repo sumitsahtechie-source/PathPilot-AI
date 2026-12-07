@@ -75,32 +75,38 @@ def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> 
     db.add(roadmap)
     db.flush()
 
+    created_tasks: List[RoadmapTask] = []
     for task_data in plan["tasks"]:
-        task = RoadmapTask(
-            roadmap_id=roadmap.id,
-            skill_id=task_data["skill_id"],
-            week_number=task_data["week_number"],
-            day_number=task_data["day_number"],
-            phase=task_data["phase"],
-            title=task_data["title"],
-            description=task_data["description"],
-            task_type=task_data["task_type"],
-            practice_exercise=task_data["practice_exercise"],
-            estimated_hours=task_data["estimated_hours"],
-            priority=task_data["priority"],
-            order_index=task_data["order_index"],
+        created_tasks.append(
+            RoadmapTask(
+                roadmap_id=roadmap.id,
+                skill_id=task_data["skill_id"],
+                week_number=task_data["week_number"],
+                day_number=task_data["day_number"],
+                phase=task_data["phase"],
+                title=task_data["title"],
+                description=task_data["description"],
+                task_type=task_data["task_type"],
+                practice_exercise=task_data["practice_exercise"],
+                estimated_hours=task_data["estimated_hours"],
+                priority=task_data["priority"],
+                order_index=task_data["order_index"],
+            )
         )
-        db.add(task)
-        db.flush()
+    db.add_all(created_tasks)
+    db.flush()
 
-        db.add(
+    db.add_all(
+        [
             Progress(
                 student_id=student.id,
                 roadmap_id=roadmap.id,
                 task_id=task.id,
                 completed=False,
             )
-        )
+            for task in created_tasks
+        ]
+    )
 
     db.commit()
     return get_roadmap_detail(db, roadmap.id)
