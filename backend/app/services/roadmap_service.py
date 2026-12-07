@@ -1,8 +1,10 @@
+
 """Service layer for roadmap generation, retrieval, and progress tracking."""
 
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List
+
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,7 +24,11 @@ from app.services.career_service import get_career_by_id_or_slug
 from app.services.student_service import get_student_or_404, get_student_skill_map
 
 
-def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> Dict[str, object]:
+def create_roadmap_for_student(
+    db: Session,
+    payload: RoadmapGenerateRequest
+) -> Dict[str, object]:
+
     student = get_student_or_404(db, payload.student_id)
     career_slug = payload.target_career_slug or student.target_career.slug
     career = get_career_by_id_or_slug(db, career_slug)
@@ -31,23 +37,36 @@ def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> 
     timeline_weeks = payload.timeline_weeks or student.timeline_weeks
     learning_style = payload.learning_style or student.learning_style
 
-    # Keep student's target career and study preferences synced when adapting roadmap
+    # Sync student's target career and preferences
     if career.id != student.target_career_id:
         student.target_career_id = career.id
+
     if payload.daily_hours is not None:
         student.daily_hours = payload.daily_hours
+
     if payload.timeline_weeks is not None:
         student.timeline_weeks = payload.timeline_weeks
+
     if payload.learning_style is not None:
         student.learning_style = payload.learning_style
 
     all_careers = (
         db.query(Career)
-        .options(joinedload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+        .options(
+            joinedload(Career.skill_requirements)
+            .joinedload(CareerSkillRequirement.skill)
+        )
         .all()
     )
+
     skill_map = get_student_skill_map(student)
-    analysis = analyze_skill_gaps(career, skill_map, all_careers)
+
+    analysis = analyze_skill_gaps(
+        career,
+        skill_map,
+        all_careers
+    )
+
     plan = generate_adaptive_roadmap_plan(
         student=student,
         career=career,
@@ -72,10 +91,13 @@ def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> 
             "pace_note": plan["pace_note"],
         },
     )
+
     db.add(roadmap)
     db.flush()
 
+    # Create all roadmap tasks in a single batch
     created_tasks: List[RoadmapTask] = []
+
     for task_data in plan["tasks"]:
         created_tasks.append(
             RoadmapTask(
@@ -93,9 +115,11 @@ def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> 
                 order_index=task_data["order_index"],
             )
         )
+
     db.add_all(created_tasks)
     db.flush()
 
+    # Create progress records in a single batch
     db.add_all(
         [
             Progress(
@@ -109,55 +133,72 @@ def create_roadmap_for_student(db: Session, payload: RoadmapGenerateRequest) -> 
     )
 
     db.commit()
+
     return get_roadmap_detail(db, roadmap.id)
 
 
-def get_roadmap_detail(db: Session, roadmap_id: int) -> Dict[str, object]:
+def get_roadmap_detail(
+    db: Session,
+    roadmap_id: int
+) -> Dict[str, object]:
+
     roadmap = (
         db.query(Roadmap)
         .options(
             joinedload(Roadmap.student),
             joinedload(Roadmap.career),
-            joinedload(Roadmap.tasks).joinedload(RoadmapTask.skill).joinedload(Skill.resources),
+            joinedload(Roadmap.tasks)
+            .joinedload(RoadmapTask.skill)
+            .joinedload(Skill.resources),
             joinedload(Roadmap.progress_records),
         )
         .filter(Roadmap.id == roadmap_id)
         .first()
     )
+
     if not roadmap:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Roadmap with id={roadmap_id} not found.",
         )
 
-    progress_by_task = {p.task_id: p for p in roadmap.progress_records}
+    progress_by_task = {
+        p.task_id: p for p in roadmap.progress_records
+    }
 
     weeks_map: Dict[int, List[Dict[str, object]]] = defaultdict(list)
+
     completed_count = 0
     total_tasks = len(roadmap.tasks)
 
-    for task in sorted(roadmap.tasks, key=lambda t: t.order_index):
+    for task in sorted(
+        roadmap.tasks,
+        key=lambda t: t.order_index
+    ):
+
         prog = progress_by_task.get(task.id)
         is_completed = bool(prog.completed) if prog else False
+
         if is_completed:
             completed_count += 1
 
         resources_out = []
+
         if task.skill:
-            for r in task.skill.resources[:3]:
+            for resource in task.skill.resources[:3]:
                 resources_out.append(
                     {
-                        "id": r.id,
+                        "id": resource.id,
                         "skill_id": task.skill.id,
                         "skill_slug": task.skill.slug,
                         "skill_name": task.skill.name,
-                        "title": r.title,
-                        "url": r.url,
-                        "resource_type": r.resource_type,
-                        "level": r.level,
-                        "platform": r.platform,
-                        "is_free": r.is_free,
-                        "description": r.description,
+                        "title": resource.title,
+                        "url": resource.url,
+                        "resource_type": resource.resource_type,
+                        "level": resource.level,
+                        "platform": resource.platform,
+                        "is_free": resource.is_free,
+                        "description": resource.description,
                     }
                 )
 
@@ -182,34 +223,62 @@ def get_roadmap_detail(db: Session, roadmap_id: int) -> Dict[str, object]:
             "notes": prog.notes if prog else None,
             "resources": resources_out,
         }
+
         weeks_map[task.week_number].append(task_dict)
 
     weekly_milestones = []
+
     for week_num in sorted(weeks_map.keys()):
-        w_tasks = weeks_map[week_num]
-        w_completed = sum(1 for t in w_tasks if t["completed"])
-        w_hours = round(sum(float(t["estimated_hours"]) for t in w_tasks), 1)
-        phases = [t["phase"] for t in w_tasks]
+
+        week_tasks = weeks_map[week_num]
+
+        week_completed = sum(
+            1 for task in week_tasks if task["completed"]
+        )
+
+        week_hours = round(
+            sum(
+                float(task["estimated_hours"])
+                for task in week_tasks
+            ),
+            1,
+        )
+
+        phases = [task["phase"] for task in week_tasks]
         dominant_phase = max(set(phases), key=phases.count)
-        skill_names = list(dict.fromkeys(t["skill_name"] for t in w_tasks if t["skill_name"]))
+
+        skill_names = list(
+            dict.fromkeys(
+                task["skill_name"]
+                for task in week_tasks
+                if task["skill_name"]
+            )
+        )
+
         goal = (
             f"Master {', '.join(skill_names[:2])}"
             if skill_names
             else "Complete capstone portfolio project deliverables"
         )
+
         weekly_milestones.append(
             {
                 "week_number": week_num,
                 "phase": dominant_phase,
                 "goal": goal,
-                "total_hours": w_hours,
-                "completed_tasks": w_completed,
-                "total_tasks": len(w_tasks),
-                "tasks": w_tasks,
+                "total_hours": week_hours,
+                "completed_tasks": week_completed,
+                "total_tasks": len(week_tasks),
+                "tasks": week_tasks,
             }
         )
 
-    completion_pct = round((completed_count / total_tasks) * 100.0, 1) if total_tasks > 0 else 0.0
+    completion_pct = (
+        round((completed_count / total_tasks) * 100.0, 1)
+        if total_tasks > 0
+        else 0.0
+    )
+
     summary = roadmap.summary_json or {}
 
     return {
@@ -236,28 +305,52 @@ def get_roadmap_detail(db: Session, roadmap_id: int) -> Dict[str, object]:
     }
 
 
-def update_task_progress(db: Session, payload: ProgressUpdateRequest) -> Dict[str, object]:
-    student = db.query(Student).filter(Student.id == payload.student_id).first()
+def update_task_progress(
+    db: Session,
+    payload: ProgressUpdateRequest
+) -> Dict[str, object]:
+
+    student = (
+        db.query(Student)
+        .filter(Student.id == payload.student_id)
+        .first()
+    )
+
     if not student:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Student not found.",
+        )
 
     task = (
         db.query(RoadmapTask)
-        .filter(RoadmapTask.id == payload.task_id, RoadmapTask.roadmap_id == payload.roadmap_id)
+        .filter(
+            RoadmapTask.id == payload.task_id,
+            RoadmapTask.roadmap_id == payload.roadmap_id,
+        )
         .first()
     )
+
     if not task:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Task id={payload.task_id} not found in roadmap id={payload.roadmap_id}.",
+            detail=(
+                f"Task id={payload.task_id} not found "
+                f"in roadmap id={payload.roadmap_id}."
+            ),
         )
 
     prog = (
         db.query(Progress)
-        .filter(Progress.student_id == payload.student_id, Progress.task_id == payload.task_id)
+        .filter(
+            Progress.student_id == payload.student_id,
+            Progress.task_id == payload.task_id,
+        )
         .first()
     )
+
     now = datetime.now(timezone.utc)
+
     if not prog:
         prog = Progress(
             student_id=payload.student_id,
@@ -268,16 +361,23 @@ def update_task_progress(db: Session, payload: ProgressUpdateRequest) -> Dict[st
             notes=payload.notes,
         )
         db.add(prog)
+
     else:
         prog.completed = payload.completed
         prog.completed_at = now if payload.completed else None
+
         if payload.notes is not None:
             prog.notes = payload.notes
 
     db.commit()
     db.refresh(prog)
 
-    all_tasks = db.query(RoadmapTask).filter(RoadmapTask.roadmap_id == payload.roadmap_id).count()
+    all_tasks = (
+        db.query(RoadmapTask)
+        .filter(RoadmapTask.roadmap_id == payload.roadmap_id)
+        .count()
+    )
+
     completed_tasks = (
         db.query(Progress)
         .filter(
@@ -287,7 +387,12 @@ def update_task_progress(db: Session, payload: ProgressUpdateRequest) -> Dict[st
         )
         .count()
     )
-    pct = round((completed_tasks / all_tasks) * 100.0, 1) if all_tasks > 0 else 0.0
+
+    pct = (
+        round((completed_tasks / all_tasks) * 100.0, 1)
+        if all_tasks > 0
+        else 0.0
+    )
 
     return {
         "student_id": payload.student_id,
@@ -299,3 +404,4 @@ def update_task_progress(db: Session, payload: ProgressUpdateRequest) -> Dict[st
         "completed_tasks": completed_tasks,
         "total_tasks": all_tasks,
     }
+
