@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Dict, List
 
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai_engine.analyzer import analyze_skill_gaps
 from app.ai_engine.roadmap_generator import generate_adaptive_roadmap_plan
@@ -53,7 +53,7 @@ def create_roadmap_for_student(
     all_careers = (
         db.query(Career)
         .options(
-            joinedload(Career.skill_requirements)
+            selectinload(Career.skill_requirements)
             .joinedload(CareerSkillRequirement.skill)
         )
         .all()
@@ -147,10 +147,10 @@ def get_roadmap_detail(
         .options(
             joinedload(Roadmap.student),
             joinedload(Roadmap.career),
-            joinedload(Roadmap.tasks)
+            selectinload(Roadmap.tasks)
             .joinedload(RoadmapTask.skill)
-            .joinedload(Skill.resources),
-            joinedload(Roadmap.progress_records),
+            .selectinload(Skill.resources),
+            selectinload(Roadmap.progress_records),
         )
         .filter(Roadmap.id == roadmap_id)
         .first()

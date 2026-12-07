@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from typing import Dict, List
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai_engine.analyzer import analyze_skill_gaps
 from app.models.models import Career, CareerSkillRequirement, Progress, Roadmap, RoadmapTask
@@ -13,7 +13,7 @@ def build_student_dashboard(db: Session, student_id: int) -> Dict[str, object]:
     student = get_student_or_404(db, student_id)
     all_careers = (
         db.query(Career)
-        .options(joinedload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+        .options(selectinload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
         .all()
     )
     target_career = next(c for c in all_careers if c.id == student.target_career_id)
@@ -23,8 +23,8 @@ def build_student_dashboard(db: Session, student_id: int) -> Dict[str, object]:
     active_roadmap = (
         db.query(Roadmap)
         .options(
-            joinedload(Roadmap.tasks).joinedload(RoadmapTask.skill),
-            joinedload(Roadmap.progress_records),
+            selectinload(Roadmap.tasks).joinedload(RoadmapTask.skill),
+            selectinload(Roadmap.progress_records),
         )
         .filter(Roadmap.student_id == student.id, Roadmap.career_id == target_career.id)
         .order_by(Roadmap.id.desc())
@@ -35,8 +35,8 @@ def build_student_dashboard(db: Session, student_id: int) -> Dict[str, object]:
         active_roadmap = (
             db.query(Roadmap)
             .options(
-                joinedload(Roadmap.tasks).joinedload(RoadmapTask.skill),
-                joinedload(Roadmap.progress_records),
+                selectinload(Roadmap.tasks).joinedload(RoadmapTask.skill),
+                selectinload(Roadmap.progress_records),
             )
             .filter(Roadmap.id == latest_id)
             .first()

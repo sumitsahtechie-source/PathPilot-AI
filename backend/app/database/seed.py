@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.datasets.career_data import CAREERS_DATA, SKILLS_DATA
 from app.models.models import (
@@ -129,7 +129,11 @@ def seed_database(db: Session) -> None:
             db.flush()
             db.refresh(sample_student)
 
-            all_careers = db.query(Career).all()
+            all_careers = (
+                db.query(Career)
+                .options(selectinload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+                .all()
+            )
             analysis = analyze_skill_gaps(ai_career, sample_levels, all_careers)
             plan = generate_adaptive_roadmap_plan(
                 student=sample_student,

@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api import (
@@ -110,22 +111,35 @@ app.add_middleware(
 )
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
-    logger.exception("Unhandled server exception: %s", exc)
-    headers = {}
+def _cors_error_headers(request: Request) -> dict[str, str]:
+    headers: dict[str, str] = {}
     origin = (request.headers.get("origin") or "").rstrip("/")
     if "*" in cors_origins:
         headers["Access-Control-Allow-Origin"] = "*"
     elif origin and origin in cors_origins:
         headers["Access-Control-Allow-Origin"] = origin
         headers["Vary"] = "Origin"
-        if "*" not in cors_origins:
-            headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Access-Control-Allow-Credentials"] = "true"
+    return headers
+
+
+@app.exception_handler(SQLAlchemyError)
+async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError):
+    logger.exception("Database error during %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database is temporarily unavailable. Please try again shortly."},
+        headers=_cors_error_headers(request),
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled server exception during %s %s: %s", request.method, request.url.path, exc)
     return JSONResponse(
         status_code=500,
         content={"detail": "An unexpected internal error occurred. Please try again."},
-        headers=headers,
+        headers=_cors_error_headers(request),
     )
 
 

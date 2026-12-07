@@ -1,7 +1,7 @@
 """API routes for skill-gap analysis and career comparison."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.ai_engine.analyzer import analyze_skill_gaps
 from app.ai_engine.career_comparator import compare_two_careers
@@ -43,7 +43,7 @@ def analyze_skills(payload: SkillAnalysisRequest, db: Session = Depends(get_db))
 
     all_careers = (
         db.query(Career)
-        .options(joinedload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+        .options(selectinload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
         .all()
     )
     return analyze_skill_gaps(career, skill_map, all_careers)
@@ -72,7 +72,7 @@ def compare_careers(payload: CareerCompareRequest, db: Session = Depends(get_db)
 
     all_careers = (
         db.query(Career)
-        .options(joinedload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+        .options(selectinload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
         .all()
     )
     return compare_two_careers(career_a, career_b, skill_map, all_careers, daily_hours)

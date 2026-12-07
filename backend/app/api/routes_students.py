@@ -2,10 +2,10 @@
 
 from typing import List
 from fastapi import APIRouter, Depends, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from app.database.session import get_db
-from app.models.models import Student, StudentSkill
+from app.models.models import Roadmap, Student, StudentSkill
 from app.schemas.schemas import StudentCreateRequest, StudentOut
 from app.services.student_service import (
     create_student_profile,
@@ -24,8 +24,8 @@ def list_students(db: Session = Depends(get_db)):
         db.query(Student)
         .options(
             joinedload(Student.target_career),
-            joinedload(Student.skills).joinedload(StudentSkill.skill),
-            joinedload(Student.roadmaps),
+            selectinload(Student.skills).joinedload(StudentSkill.skill),
+            selectinload(Student.roadmaps).load_only(Roadmap.id, Roadmap.student_id),
         )
         .filter(Student.is_sample.is_(True))
         .order_by(Student.id.desc())

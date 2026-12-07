@@ -26,8 +26,12 @@ engine_kwargs = {
 if IS_SQLITE:
     engine_kwargs["connect_args"] = {"check_same_thread": False}
 else:
-    # Recycle idle cloud PostgreSQL connections before serverless/managed pool timeouts
+    # Bounded pool + timeouts suitable for Render free-tier PostgreSQL (256 MB RAM)
+    engine_kwargs["pool_size"] = 5
+    engine_kwargs["max_overflow"] = 5
+    engine_kwargs["pool_timeout"] = 15
     engine_kwargs["pool_recycle"] = 300
+    engine_kwargs["connect_args"] = {"connect_timeout": 10}
 
 engine = create_engine(DATABASE_URL, **engine_kwargs)
 

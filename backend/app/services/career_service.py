@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Optional
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.datasets.career_data import PROFICIENCY_LABELS
 from app.models.models import Career, CareerSkillRequirement, LearningResource, Skill
@@ -11,7 +11,7 @@ from app.models.models import Career, CareerSkillRequirement, LearningResource, 
 def list_careers(db: Session) -> List[Dict[str, object]]:
     careers = (
         db.query(Career)
-        .options(joinedload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
+        .options(selectinload(Career.skill_requirements).joinedload(CareerSkillRequirement.skill))
         .order_by(Career.id)
         .all()
     )
@@ -34,9 +34,9 @@ def list_careers(db: Session) -> List[Dict[str, object]]:
 
 def get_career_by_id_or_slug(db: Session, career_identifier: str) -> Career:
     query = db.query(Career).options(
-        joinedload(Career.skill_requirements)
+        selectinload(Career.skill_requirements)
         .joinedload(CareerSkillRequirement.skill)
-        .joinedload(Skill.resources)
+        .selectinload(Skill.resources)
     )
     career = None
     if career_identifier.isdigit():

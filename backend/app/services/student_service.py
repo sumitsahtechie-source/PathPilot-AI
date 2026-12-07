@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Optional
 from fastapi import HTTPException, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from app.datasets.career_data import PROFICIENCY_LABELS
 from app.models.models import Career, Roadmap, Skill, Student, StudentSkill
@@ -14,8 +14,8 @@ def get_student_or_404(db: Session, student_id: int) -> Student:
         db.query(Student)
         .options(
             joinedload(Student.target_career),
-            joinedload(Student.skills).joinedload(StudentSkill.skill),
-            joinedload(Student.roadmaps),
+            selectinload(Student.skills).joinedload(StudentSkill.skill),
+            selectinload(Student.roadmaps).load_only(Roadmap.id, Roadmap.student_id),
         )
         .filter(Student.id == student_id)
         .first()
